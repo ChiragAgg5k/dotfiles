@@ -7,8 +7,8 @@
 #   - images no container uses, built more than --idle days ago
 #   - build cache unused for --idle days
 # Compose containers and volumes are never touched: they belong to a stack
-# that may come back up. If OrbStack is stopped, the sweep skips instead of
-# starting it.
+# that may come back up. If OrbStack is stopped, the sweep starts it and
+# stops it again when done.
 #
 # Usage:
 #   docker-sweep [--dry-run] [--idle DAYS] [--volume-idle DAYS]
@@ -41,8 +41,9 @@ age() {
 }
 
 if command -v orbctl >/dev/null && [ "$(orbctl status 2>/dev/null)" != 'Running' ]; then
-  log 'skip: OrbStack is not running'
-  exit 0
+  log 'start OrbStack for the sweep'
+  orbctl start >/dev/null 2>&1 || { log 'skip: OrbStack failed to start'; exit 0; }
+  trap 'orbctl stop >/dev/null 2>&1; log "stopped OrbStack"' EXIT
 fi
 if ! docker info >/dev/null 2>&1; then
   log 'skip: Docker engine unreachable'
