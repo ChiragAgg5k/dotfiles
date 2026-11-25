@@ -42,6 +42,8 @@ SETTLE_SECONDS = 120
 # How long --wait keeps waiting on a review GitHub requires, after the last check activity.
 REVIEW_GRACE_SECONDS = 1800
 GH_TIMEOUT_SECONDS = 120
+# GitHub can take a poll or two to show a push made just before the wait started; that move is not a newer push.
+PUSH_GRACE_SECONDS = 120
 MAX_POLL_ERRORS = 5
 REVIEW_REQUIRED = 'review required'
 TOP_TIER = re.compile(r'Tier S\b')
@@ -589,7 +591,9 @@ def keep_waiting(report: dict, code: int, reasons: list[str]) -> bool:
 
 
 def wait(targets, args) -> int:
-    deadline = time.time() + args.timeout * 60
+    # Monotonic time stops while the laptop sleeps, so a closed lid doesn't use up the timeout.
+    started = time.monotonic()
+    deadline = started + args.timeout * 60
     heads: dict[tuple, str] = {}
     seen_threads: dict[tuple, int] = {}
     errors: dict[tuple, int] = {}
@@ -609,21 +613,28 @@ def wait(targets, args) -> int:
                 continue
             errors[key] = 0
             if key in heads and heads[key] != report['head']:
-                print(f'{owner}/{name}#{number}: head moved {heads[key][:8]} -> {report["head"][:8]}; this wait is superseded')
-                return SUPERSEDED
-            heads.setdefault(key, report['head'])
+                if time.monotonic() - started > PUSH_GRACE_SECONDS:
+                    print(f'{owner}/{name}#{number}: head moved {heads[key][:8]} -> {report["head"][:8]}; this wait is superseded')
+                    return SUPERSEDED
+                print(f'{owner}/{name}#{number}: head moved {heads[key][:8]} -> {report["head"][:8]} as the wait started; following it',
+                      file=sys.stderr, flush=True)
+                seen_threads.pop(key, None)
+            heads[key] = report['head']
             new_threads = len(report['threads']) > seen_threads.get(key, len(report['threads']))
             seen_threads[key] = len(report['threads'])
             if not keep_waiting(report, code, reasons) or new_threads:
                 done.append(key)
-        if done or time.time() > deadline:
+        # Right after wake the network may still be down: only time out on a poll that reached GitHub.
+        expired = time.monotonic() > deadline and all(code != ERROR for _, code, _ in results)
+        if done or expired:
             final, results = run_once(targets, args)
             # The poll and this full re-run can straddle a check registering, and other PRs may still be in progress.
             waiting = any(keep_waiting(*result) for result in results)
             actionable = any(code not in (GREEN, WAITING, ERROR) and not keep_waiting(report, code, reasons) for report, code, reasons in results)
-            if actionable or not waiting or time.time() > deadline:
+            expired = expired and all(code != ERROR for _, code, _ in results)
+            if actionable or not waiting or expired:
                 emit(results, args.json, args.brief)
-                if time.time() > deadline and not done:
+                if expired and not done:
                     print(f'timed out after {args.timeout}m')
                 return final
         print(f'[{datetime.now():%H:%M:%S}] ' + ' | '.join(

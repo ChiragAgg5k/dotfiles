@@ -2,7 +2,8 @@
 """PreToolUse hook for Bash: steer recurring agent mistakes found in the transcript audit.
 
 1. CI polling: loops over `gh pr checks`, `gh api .../check-runs` or `pr-status`, and `gh run watch` -> deny,
-   use `pr-status --wait`. One-off reads are fine.
+   use `pr-status --wait`. One-off reads are fine, and so is a single `sleep` before `pr-status --wait`.
+   Piping `pr-status --wait` -> deny: the pipe hides its exit code, use `--brief`.
 2. Merging: `gh pr merge` (or a PUT to the merge endpoint) -> deny unless `pr-status` is green for that PR right now.
    There is no prompt: this is what makes merging without asking the user safe.
 3. Heavy verification: PHP test/lint/analyse and composer install/update -> deny when another
@@ -21,6 +22,9 @@ STATUS_COMMAND = re.compile(
     r'|\bpr-status\b'
 )
 POLLING = re.compile(r'\bsleep\s+\d|\buntil\b|\bwhile\b|--watch\b|\bgh\s+run\s+watch\b')
+LOOP = re.compile(r'\buntil\b|\bwhile\b|\bfor\b|--watch\b|\bgh\s+run\s+watch\b')
+STATUS_WAIT = re.compile(r'\bpr-status\b[^;|\n]*--wait\b')
+PIPED_WAIT = re.compile(r'\bpr-status\b[^;|\n]*--wait\b[^;|\n]*\|(?!\|)')
 MERGE_COMMAND = re.compile(r'\bgh\s+pr\s+merge\b([^;&|\n]*)')
 MERGE_ENDPOINT = re.compile(r'\bgh\s+api\b[^;&|\n]*/pulls/\S*/merge\b[^;&|\n]*')
 LITERAL_ENDPOINT = re.compile(r'repos/([\w.-]+/[\w.-]+)/pulls/(\d+)/merge\b')
@@ -145,7 +149,12 @@ def main() -> None:
 
     status = STATUS_COMMAND.search(code)
     run_only = bool(status) and status.group(0).startswith('gh run') and not re.search(r'\bgh\s+pr\s', code)
-    if status and POLLING.search(code) and not (run_only and background):
+    if PIPED_WAIT.search(code):
+        decide('deny', 'Don\'t pipe `pr-status --wait`: the pipe reports the exit code of `tail`/`grep`, not pr-status '
+                       '(0 green, 1 red, 2 blocked, 3 waiting, 5 head moved). Use `--brief` for a short report.')
+    # A single sleep before `pr-status --wait` is a delay, not a polling loop.
+    single_wait = bool(STATUS_WAIT.search(code)) and not LOOP.search(code)
+    if status and POLLING.search(code) and not (run_only and background) and not single_wait:
         decide('deny', 'Don\'t poll CI by hand. Run `pr-status <pr> --wait` with run_in_background: it exits on the first failure, '
                        'green, new review thread, or a newer push. One-off reads are fine, and `pr-status <pr> --brief` gives just '
                        'the verdict. To wait on a non-PR workflow run (release, deploy), poll `gh run list/view` with run_in_background.')
