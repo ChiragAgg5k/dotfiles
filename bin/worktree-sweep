@@ -8,6 +8,10 @@
 #   - every commit is on a remote, or its PR is merged
 #   - no file or commit in it is newer than --idle days
 #   - no running process has its working directory inside it
+#   - it is not locked by a process that is still running
+# Locks left behind by dead agent processes are released first. Worktrees
+# that are kept, not in use and not built in the last day lose their
+# rebuildable output (target/, node_modules/).
 # Local branches of merged PRs are deleted with their worktree. Repos whose
 # fetch or GitHub lookup fails are skipped, never guessed at.
 #
@@ -25,7 +29,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry=true ;;
     --idle) idle="$2"; shift ;;
-    -h|--help) sed -n '3,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) roots+=("$1") ;;
   esac
   shift
@@ -37,6 +41,19 @@ log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 cwds=$(lsof -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
 removed=0
 kept=0
+freed=0
+
+clean() {
+  local directory size
+  for directory in "$1/target" "$1/node_modules"; do
+    [ -d "$directory" ] || continue
+    [ -n "$(find "$directory" -mtime -1 -print -quit 2>/dev/null)" ] && continue
+    size=$(du -sk "$directory" 2>/dev/null | cut -f1)
+    log "clean $directory ($(( size / 1024 ))M)"
+    freed=$((freed + size))
+    [ "$dry" = true ] || rm -rf "$directory"
+  done
+}
 
 while IFS= read -r repo; do
   [ "$(git -C "$repo" worktree list | wc -l)" -gt 1 ] || continue
@@ -46,15 +63,26 @@ while IFS= read -r repo; do
   fi
   slug=$(git -C "$repo" remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
 
-  while IFS=$'\t' read -r path branch; do
+  while IFS=$'\t' read -r path branch lock; do
     [ -d "$path" ] || continue
     reason=''
-    if [ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then
+    if [ -n "$lock" ]; then
+      pid=$(sed -nE 's/.*pid ([0-9]+).*/\1/p' <<<"$lock")
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
+        log "unlock $path (pid $pid is gone)"
+        [ "$dry" = true ] || git -C "$repo" worktree unlock "$path"
+      else
+        reason="locked: $lock"
+      fi
+    fi
+    if [ -n "$reason" ]; then
+      :
+    elif [ -n "$(git -C "$path" status --porcelain 2>/dev/null)" ]; then
       reason='uncommitted changes'
     elif printf '%s\n' "$cwds" | grep -qF "$path"; then
       reason='in use'
     elif [ $(( $(date +%s) - $(git -C "$path" log -1 --format=%ct 2>/dev/null || echo 0) )) -lt $(( idle * 86400 )) ] ||
-         [ -n "$(find "$path" -maxdepth 3 -type f -mtime "-$idle" -not -path '*/.git*' -not -path '*/node_modules/*' -not -path '*/vendor/*' -print -quit 2>/dev/null)" ]; then
+         [ -n "$(find "$path" -maxdepth 3 \( -name .git -o -name node_modules -o -name vendor -o -name target \) -prune -o -type f -mtime "-$idle" -print -quit 2>/dev/null)" ]; then
       reason="touched in the last $idle days"
     fi
 
@@ -74,6 +102,10 @@ while IFS= read -r repo; do
     if [ -n "$reason" ]; then
       kept=$((kept + 1))
       log "keep $path ($reason)"
+      case "$reason" in
+        'in use'|locked*) ;;
+        *) clean "$path" ;;
+      esac
       continue
     fi
 
@@ -85,10 +117,11 @@ while IFS= read -r repo; do
       git -C "$repo" branch -D "$branch" >/dev/null 2>&1 && log "delete branch $branch"
     fi
   done < <(git -C "$repo" worktree list --porcelain | awk '
-    /^worktree /{p=substr($0,10); b=""}
+    /^worktree /{p=substr($0,10); b=""; l=""}
     /^branch /{b=substr($0,19)}
     /^detached/{b="(detached)"}
-    /^$/{if (n++) print p"\t"b}')
+    /^locked/{l=substr($0,8); if (l=="") l="no reason given"}
+    /^$/{if (n++) print p"\t"b"\t"l}')
 
   [ "$dry" = true ] || git -C "$repo" worktree prune
 done < <(find "${roots[@]}" -maxdepth 4 -name .git -type d -prune 2>/dev/null | sed 's|/\.git$||' | sort)
@@ -97,7 +130,7 @@ if [ "$dry" = false ]; then
   find "${roots[@]}" -maxdepth 3 -path '*/worktrees/*' -type d -empty -delete 2>/dev/null
 fi
 
-log "done: removed=$removed kept=$kept dry_run=$dry"
-if [ "$dry" = false ] && [ "$removed" -gt 0 ]; then
-  osascript -e "display notification \"Removed $removed stale worktrees, kept $kept\" with title \"worktree-sweep\"" 2>/dev/null
+log "done: removed=$removed kept=$kept cleaned=$(( freed / 1024 ))M dry_run=$dry"
+if [ "$dry" = false ] && [ $(( removed + freed )) -gt 0 ]; then
+  osascript -e "display notification \"Removed $removed stale worktrees, cleaned $(( freed / 1024 / 1024 ))G of build output\" with title \"worktree-sweep\"" 2>/dev/null
 fi
