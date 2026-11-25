@@ -54,15 +54,10 @@
     "appwrite-experts@appwrite-claude-marketplace": true,
     "utopia-experts@appwrite-claude-marketplace": true,
     "kotlin-lsp@claude-plugins-official": true,
-    "pyright-lsp@claude-plugins-official": true
+    "pyright-lsp@claude-plugins-official": true,
+    "warp@claude-code-warp": true
   },
   "extraKnownMarketplaces": {
-    "claude-code-warp": {
-      "source": {
-        "source": "github",
-        "repo": "warpdotdev/claude-code-warp"
-      }
-    },
     "claudes": {
       "source": {
         "source": "github",
@@ -85,6 +80,12 @@
       "source": {
         "source": "github",
         "repo": "abnegate/appwrite-claude-marketplace"
+      }
+    },
+    "claude-code-warp": {
+      "source": {
+        "source": "github",
+        "repo": "warpdotdev/claude-code-warp"
       }
     }
   },
