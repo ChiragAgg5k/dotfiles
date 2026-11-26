@@ -3,7 +3,8 @@
 
 - `git clone` / `gh repo clone` into the workspace must land at <org>/<repo> (SDKs in sdks/<repo>,
   other owners in 3rd-party/<repo>); personal repos belong in ~/Desktop/personal.
-- `git worktree add` into the workspace must land at <org>/worktrees/<repo>/<branch-slug>.
+- Worktrees are made with `git cow add` (copy-on-write clones on APFS), never `git worktree add`.
+- `git cow add` into the workspace must land at <org>/worktrees/<repo>/<branch-slug>.
 - Nothing may be cloned or added as a worktree under the retired ~/Local.
 """
 import json
@@ -136,7 +137,7 @@ def main() -> None:
     if payload.get('tool_name') != 'Bash':
         return
     command = (payload.get('tool_input') or {}).get('command', '')
-    if not re.search(r'\b(clone|worktree)\b', command):
+    if not re.search(r'\b(clone|worktree|cow)\b', command):
         return
     cwd = payload.get('cwd') or os.getcwd()
     for words in segments(command):
@@ -165,6 +166,9 @@ def main() -> None:
             if found:
                 check_clone(found[0], found[1] if len(found) > 1 else None, repo_dir)
         elif rest[:2] == ['worktree', 'add']:
+            deny('Use `git cow add` instead of `git worktree add` (same arguments): it clones the checkout '
+                 'copy-on-write, so the worktree shares disk and build output.')
+        elif rest[:2] == ['cow', 'add']:
             check_worktree(repo_dir, rest[2:], repo_dir)
 
 

@@ -65,6 +65,7 @@ while IFS= read -r repo; do
 
   while IFS=$'\t' read -r path branch lock; do
     [ -d "$path" ] || continue
+    case "$path" in */.git-cow/*) continue ;; esac
     reason=''
     if [ -n "$lock" ]; then
       pid=$(sed -nE 's/.*pid ([0-9]+).*/\1/p' <<<"$lock")
