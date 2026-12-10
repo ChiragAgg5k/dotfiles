@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pyyaml>=6"]
+# ///
 """pr-status: one read-only report of a pull request's CI, review and merge state.
 
 Usage:
@@ -24,6 +28,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
+import yaml
+
 REVIEW_BOTS = ('hansi-codes', 'appwrite', 'greptile-apps', 'tenki-reviewer')
 # Hansi is moving from hansi-codes[bot] to appwrite[bot]; either login's latest review is the verdict.
 PRIMARY_BOTS = ('hansi-codes', 'appwrite')
@@ -42,6 +48,13 @@ SETTLE_SECONDS = 120
 # How long --wait keeps waiting on a review GitHub requires, after the last check activity.
 REVIEW_GRACE_SECONDS = 1800
 GH_TIMEOUT_SECONDS = 120
+# Events whose workflows run on a push to a pull request's branch, and the activity types that push counts as.
+PULL_REQUEST_EVENTS = ('pull_request', 'pull_request_target')
+HEAD_PUSH_TYPES = {'opened', 'synchronize', 'reopened'}
+# Recent pull requests whose checks show which apps outside Actions (deploy previews, external CI) post on pull requests.
+RECENT_PULLS = 10
+# Code scanning posts its results as checks from this app, after an upload by a workflow that is already tracked.
+CODE_SCANNING_APP = 'github-advanced-security'
 # GitHub can take a poll or two to show a push made just before the wait started; that move is not a newer push.
 PUSH_GRACE_SECONDS = 120
 MAX_POLL_ERRORS = 5
@@ -68,6 +81,22 @@ fragment Context on StatusCheckRollupContext {
   }
 }
 '''
+
+RECENT_QUERY = '''
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: %d, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+      number
+      commits(last: 1) { nodes { commit {
+      statusCheckRollup { contexts(first: 100) { nodes {
+        __typename
+        ... on StatusContext { context }
+        ... on CheckRun { name checkSuite { app { slug } workflowRun { databaseId } } }
+      } } }
+    } } } } }
+  }
+}
+''' % RECENT_PULLS
 
 QUERY = '''
 query($owner: String!, $name: String!, $number: Int!) {
@@ -259,13 +288,160 @@ def all_contexts(owner: str, name: str, number: int, oid: str, contexts: dict) -
     return nodes
 
 
-def active_runs(owner: str, name: str, head: str) -> list[str]:
-    # A workflow queued on concurrency or a runner has no check run yet, so the rollup can't see it.
+def head_runs(owner: str, name: str, head: str) -> list[dict]:
+    # A workflow queued on concurrency or a runner has no check run yet, so the rollup can't see it; its run can.
     try:
-        runs = json.loads(gh(['api', f'repos/{owner}/{name}/actions/runs?head_sha={head}&per_page=100']))
+        return json.loads(gh(['api', f'repos/{owner}/{name}/actions/runs?head_sha={head}&per_page=100'])).get('workflow_runs', [])
     except (GitHubError, json.JSONDecodeError):
         return []
-    return sorted({run['name'] for run in runs.get('workflow_runs', []) if run.get('status') != 'completed'})
+
+
+def filter_pattern(pattern: str) -> re.Pattern:
+    # GitHub's filter syntax: * stays inside one path segment, ** crosses them (and **/ may match nothing),
+    # ? and + repeat the character before them, and [...] is a character class.
+    out = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith('**/', index):
+            out.append('(?:.*/)?')
+            index += 3
+        elif pattern.startswith('**', index):
+            out.append('.*')
+            index += 2
+        elif pattern[index] == '*':
+            out.append('[^/]*')
+            index += 1
+        elif pattern[index] in '?+' and out:
+            out.append(pattern[index])
+            index += 1
+        elif pattern[index] == '[' and ']' in pattern[index:]:
+            end = pattern.index(']', index)
+            out.append(pattern[index:end + 1])
+            index = end + 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile(''.join(out) + r'\Z')
+
+
+def filter_match(patterns: list[str], value: str) -> bool:
+    # Patterns apply in order: a later one overrides an earlier one, and a ! pattern takes the value back out.
+    matched = False
+    for pattern in patterns:
+        negated = pattern.startswith('!')
+        if filter_pattern(pattern[1:] if negated else pattern).match(value):
+            matched = not negated
+    return matched
+
+
+def listed(value) -> list[str]:
+    return [value] if isinstance(value, str) else [str(item) for item in value or []]
+
+
+def runs_on_pull(workflow: dict, base: str, files: list[str]) -> bool:
+    """Whether GitHub starts this workflow for a push to a pull request into base that changes these files."""
+    events = workflow.get('on', workflow.get(True))  # YAML 1.1 reads a bare `on` key as true
+    if isinstance(events, (str, list)):
+        events = {event: None for event in listed(events)}
+    if not isinstance(events, dict):
+        return False
+    for event in PULL_REQUEST_EVENTS:
+        if event not in events:
+            continue
+        options = events[event] or {}
+        if not HEAD_PUSH_TYPES & set(listed(options.get('types')) or HEAD_PUSH_TYPES):
+            continue
+        if 'branches' in options and not filter_match(listed(options['branches']), base):
+            continue
+        if 'branches-ignore' in options and filter_match(listed(options['branches-ignore']), base):
+            continue
+        if 'paths' in options and not any(filter_match(listed(options['paths']), file) for file in files):
+            continue
+        if 'paths-ignore' in options and all(filter_match(listed(options['paths-ignore']), file) for file in files):
+            continue
+        return True
+    return False
+
+
+# Per process, so a --wait reads each head's workflow files and each repository's recent pull requests once.
+WORKFLOW_CACHE: dict[tuple[str, str, int, str], dict[str, str]] = {}
+EXTERNAL_CACHE: dict[tuple[str, str], set[str]] = {}
+
+
+def expected_workflows(owner: str, name: str, number: int, head: str, base: str) -> dict[str, str]:
+    """Active workflows whose triggers match this pull request, by file path, with their names."""
+    key = (owner, name, number, head)
+    if key in WORKFLOW_CACHE:
+        return WORKFLOW_CACHE[key]
+    workflows = [json.loads(line) for line in gh([
+        'api', '--paginate', f'repos/{owner}/{name}/actions/workflows',
+        '--jq', '.workflows[] | select(.state == "active") | {path, name}',
+    ]).splitlines() if line]
+    files = [line for line in gh([
+        'api', '--paginate', f'repos/{owner}/{name}/pulls/{number}/files',
+        '--jq', '.[] | .filename, (.previous_filename // empty)',
+    ]).splitlines() if line]
+
+    def read(workflow: dict) -> dict | None:
+        # Dynamic workflows (code scanning, Dependabot) have no file in the repository.
+        if not workflow['path'].startswith('.github/workflows/'):
+            return None
+        try:
+            return yaml.safe_load(gh([
+                'api', f"repos/{owner}/{name}/contents/{workflow['path']}?ref={head}", '-H', 'Accept: application/vnd.github.raw',
+            ]))
+        except (GitHubError, yaml.YAMLError):
+            return None  # deleted on this branch, or invalid: GitHub won't run it either
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        contents = list(pool.map(read, workflows))
+    expected = {
+        workflow['path']: workflow['name']
+        for workflow, content in zip(workflows, contents)
+        if isinstance(content, dict) and runs_on_pull(content, base, files)
+    }
+    WORKFLOW_CACHE[key] = expected
+    return expected
+
+
+def external_on_pulls(owner: str, name: str, number: int) -> set[str]:
+    """Checks from outside Actions that every other recent pull request got, so this one will get them too.
+
+    A deploy status that only posts on the default branch never appears, and an app that posts on some pull requests
+    only (it filters by path or label) is missing from at least one, so neither is waited for."""
+    if (owner, name) not in EXTERNAL_CACHE:
+        data = json.loads(gh(['api', 'graphql', '-f', f'query={RECENT_QUERY}', '-F', f'owner={owner}', '-F', f'name={name}']))
+        common: set[str] | None = None
+        for pull in data['data']['repository']['pullRequests']['nodes']:
+            nodes = [
+                node
+                for commit in pull['commits']['nodes']
+                for node in ((commit['commit'].get('statusCheckRollup') or {}).get('contexts') or {}).get('nodes', [])
+            ]
+            if pull['number'] == number or not nodes:
+                continue
+            names = set()
+            for node in nodes:
+                suite = node.get('checkSuite') or {}
+                if node['__typename'] == 'StatusContext':
+                    names.add(node['context'])
+                elif not suite.get('workflowRun') and (suite.get('app') or {}).get('slug') != CODE_SCANNING_APP:
+                    names.add(node['name'])
+            common = names if common is None else common & names
+        EXTERNAL_CACHE[(owner, name)] = common or set()
+    return EXTERNAL_CACHE[(owner, name)]
+
+
+def unstarted(owner: str, name: str, number: int, head: str, base: str, runs: list[dict], checks: list) -> list[str] | None:
+    """Workflows and outside checks that will run on this head but haven't shown up yet; None if GitHub can't tell us."""
+    try:
+        workflows = expected_workflows(owner, name, number, head, base)
+        external = external_on_pulls(owner, name, number)
+    except (GitHubError, json.JSONDecodeError, KeyError, TypeError):
+        return None
+    started = {run['path'].split('@')[0] for run in runs}
+    present = {check.name for check in checks if check.external or not check.workflow}
+    return sorted([workflow for path, workflow in workflows.items() if path not in started] + list(external - present))
 
 
 def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs: bool) -> dict:
@@ -322,6 +498,9 @@ def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs:
                 check.label = 'stale-external'
         check.rerunnable = bool(run.get('databaseId')) and check.state in ('fail', 'cancelled')
         checks.append(check)
+
+    runs = head_runs(owner, name, head['oid']) if pull['state'] == 'OPEN' else []
+    missing = unstarted(owner, name, number, head['oid'], pull['baseRefName'], runs, checks) if pull['state'] == 'OPEN' else []
 
     if logs:
         failing = [c for c in checks if c.state == 'fail' and c.label in ('new', '')]
@@ -392,10 +571,10 @@ def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs:
     return {
         'repo': f'{owner}/{name}', 'number': number, 'title': pull['title'], 'url': pull['url'],
         'state': pull['state'], 'draft': pull['isDraft'], 'head': head_oid, 'headPushed': pushed,
-        'lastActivity': max(activity), 'activeRuns': active_runs(owner, name, head_oid) if pull['state'] == 'OPEN' else [],
+        'lastActivity': max(activity), 'activeRuns': sorted({run['name'] for run in runs if run.get('status') != 'completed'}),
         'branch': pull['headRefName'], 'base': pull['baseRefName'], 'behind': behind,
         'mergeable': pull['mergeable'], 'mergeState': pull['mergeStateStatus'], 'reviewDecision': pull['reviewDecision'],
-        'checks': checks, 'expected': len(base_nodes), 'bots': bots, 'threads': threads,
+        'checks': checks, 'unstarted': missing, 'expected': len(base_nodes), 'bots': bots, 'threads': threads,
         'changesRequested': [r['author']['login'] for r in reviews if r['state'] == 'CHANGES_REQUESTED'],
         'mergeMethods': [flag for flag, allowed in (
             ('--squash', repository['squashMergeAllowed']),
@@ -463,7 +642,10 @@ def verdict(report: dict) -> tuple[int, list[str]]:
     fresh = pushed and (now() - pushed).total_seconds() < 600
     if pending:
         reasons.append(f'{len(pending)} pending: ' + ', '.join(c.name for c in pending[:5]))
-    if fresh and report['expected'] and registered < report['expected'] * 0.8:
+    # The cap covers a workflow that matches but never starts, such as one waiting for approval to run on a fork.
+    if fresh and report['unstarted']:
+        reasons.append(f"not started yet: {', '.join(report['unstarted'][:5])} (pushed {age(report['headPushed'])} ago)")
+    elif fresh and report['unstarted'] is None and report['expected'] and registered < report['expected'] * 0.8:
         reasons.append(f"only {registered}/{report['expected']} checks registered (pushed {age(report['headPushed'])} ago)")
     if primary and primary['running']:
         reasons.append(f'{reviewer} review of head pending' if not primary['onHead'] else f'{reviewer} review running')
@@ -508,7 +690,8 @@ def render(report: dict, code: int, reasons: list[str]) -> str:
         + (f", {report['behind']} behind" if report['behind'] else '') + f") state={report['state']}"
         + (' DRAFT' if report['draft'] else ''),
         f"  merge: mergeable={report['mergeable']} mergeState={report['mergeState']} reviewDecision={report['reviewDecision']}",
-        '  checks: ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items())) + f"  (base branch has {report['expected']})",
+        '  checks: ' + ' '.join(f'{k}={v}' for k, v in sorted(counts.items()))
+        + (f"  (not started yet: {', '.join(report['unstarted'])})" if report.get('unstarted') else ''),
     ]
     for c in checks:
         if c.state in ('pass', 'skipped'):
