@@ -30,6 +30,8 @@ My personal macOS dotfiles — zsh, git, and a handful of app configs, wired up 
 
 Skills are linked individually, so `~/.claude/skills` can also hold third-party and app-synced skills this repo doesn't track. `settings.local.json`, memory and session data stay local.
 
+The installer shares the [AI Hero PR skill](https://www.aihero.dev/skills-pr) across Claude Code, Codex and Gemini. It includes the [upstream files](https://github.com/mattpocock/skills/tree/8497ce434abe59d36dc159ef47d46b4f84912c4f/skills/engineering/pr) and license. New Codex and Gemini profiles receive [PR and rollout instructions](agents/AGENTS.md). Existing custom instructions are preserved, and the installer reports where to include the rules.
+
 ## Installation
 
 1. **Install Apple's Command Line Tools** (prerequisite for git & Homebrew):

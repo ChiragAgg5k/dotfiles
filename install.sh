@@ -44,12 +44,26 @@ LINKS=(
   "config/iterm2/pane-title.zsh:.config/iterm2/pane-title.zsh"
   "claude/CLAUDE.md:.claude/CLAUDE.md"
   "claude/settings.json:.claude/settings.json"
+  "claude/skills/pr:.codex/skills/pr"
+  "claude/skills/pr:.gemini/skills/pr"
   "bin/pr-status:.local/bin/pr-status"
   "bin/worktree-sweep:.local/bin/worktree-sweep"
   "config/launchd/dev.dotfiles.worktree-sweep.plist:Library/LaunchAgents/dev.dotfiles.worktree-sweep.plist"
   "bin/docker-sweep:.local/bin/docker-sweep"
   "config/launchd/dev.dotfiles.docker-sweep.plist:Library/LaunchAgents/dev.dotfiles.docker-sweep.plist"
 )
+
+# Preserve any custom global instructions, including shared workspace symlinks.
+for dest in .codex/AGENTS.md .gemini/GEMINI.md; do
+  if { [ -e "$TARGET/$dest" ] || [ -L "$TARGET/$dest" ]; } &&
+     [ "$(readlink "$TARGET/$dest" 2>/dev/null || true)" != "$DOTFILES_DIR/agents/AGENTS.md" ]; then
+    if [ "$DO_LINK" = true ]; then
+      printf 'Keeping %s. Include the rules from %s/agents/AGENTS.md there.\n' "$TARGET/$dest" "$DOTFILES_DIR"
+    fi
+  else
+    LINKS+=("agents/AGENTS.md:$dest")
+  fi
+done
 
 # Claude Code hooks and skills are linked one by one so ~/.claude/skills can also
 # hold third-party skills and app-synced ones that this repo doesn't track.
