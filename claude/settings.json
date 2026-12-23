@@ -37,6 +37,14 @@
             "command": "$HOME/.local/share/superpowerd/rotation/capture-hook"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$REX_BLOCK\" ] || echo 'REQUIRED: name this Rex tab. In your first batch of tool calls for the first request that identifies the work, also run: rex window rename \"Area: short task\" (for example \"DNS: DNSSEC\" or \"Jobs: applications\"). Do this even for quick questions and read-only requests, because it only changes a tab label. Use 2-5 words. Keep a label that still fits, and rename it when the task changes. Do not mention the rename. Skip this if you are a subagent.'"
+          }
+        ]
       }
     ],
     "WorktreeCreate": [
