@@ -6,7 +6,7 @@
    Piping `pr-status --wait` -> deny: the pipe hides its exit code, use `--brief`.
 2. Merging: `gh pr merge` (or a PUT to the merge endpoint) -> deny unless `pr-status` is green for that PR right now.
    There is no prompt: this is what makes merging without asking the user safe.
-3. Heavy verification: PHP test/lint/analyse and composer install/update -> deny when another
+3. Heavy verification: PHP test/lint/analyse, composer install/update and whole-workspace cargo builds -> deny when another
    one is already running on the machine, or when the command fans them out in parallel.
 """
 import json
@@ -40,10 +40,11 @@ PR_STATUS_TIMEOUT_SECONDS = 150
 HEAVY = re.compile(
     r'\b(phpunit|paratest|phpstan|psalm|rector|pint|php-cs-fixer|phpcs)\b'
     r'|\bcomposer\s+(install|update|require|lint|check|analyse|analyze|test|format|fix)\b'
+    r'|\bcargo\s+(build|check|clippy|test|nextest)\b[^;&|\n]*\s--(workspace|all)\b'
 )
 PARALLEL = re.compile(r'(?<![&>])&(?!&)\s*(?:\n|;|$|done\b)|\bxargs\b[^|;\n]*-P\s*\d|(?:^|[|;&(]\s*)parallel\s')
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'fish'}
-RUNNING_PATTERN = r'(vendor/bin/(phpunit|paratest|phpstan|psalm|rector|pint|php-cs-fixer|phpcs)|composer (install|update|lint|check|analyse|test))'
+RUNNING_PATTERN = r'(vendor/bin/(phpunit|paratest|phpstan|psalm|rector|pint|php-cs-fixer|phpcs)|composer (install|update|lint|check|analyse|test)|cargo.* (build|check|clippy|test|nextest) .*--(workspace|all)( |$))'
 
 
 def decide(decision: str, reason: str) -> None:
@@ -161,7 +162,7 @@ def main() -> None:
 
     if HEAVY.search(code):
         if PARALLEL.search(code):
-            decide('deny', 'Do not run PHP tests/lint/analysis or composer install/update in parallel (machine load hit 60-70). '
+            decide('deny', 'Do not run PHP tests/lint/analysis, composer install/update or `cargo --workspace` builds in parallel (machine load hit 60-70). '
                            'Run them one at a time, or push and let GitHub CI verify (`pr-status <pr> --wait`).')
         others = running_heavy()
         if others:

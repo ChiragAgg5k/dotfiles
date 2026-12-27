@@ -101,7 +101,7 @@ def check_clone(source: str, dest: str | None, cwd: str) -> None:
     if (inside(target, WORKSPACE) or inside(target, PERSONAL)) and target != expected:
         if os.path.exists(os.path.join(expected, '.git')):
             deny(f'{slug[0]}/{slug[1]} is already checked out at {expected.replace(HOME, "~")} (one checkout per repo). '
-                 'Use it, or `git worktree add` from it if you need a second working copy.')
+                 'Use it, or `git cow add` from it if you need a second working copy.')
         deny(f'Clone {slug[0]}/{slug[1]} to {expected.replace(HOME, "~")}, not {target.replace(HOME, "~")}.')
 
 
