@@ -9,6 +9,7 @@
 #   - no file or commit in it is newer than --idle days
 #   - no running process has its working directory inside it
 #   - it is not locked by a process that is still running
+#   - it holds no key or .env file that git ignores
 # Locks left behind by dead agent processes are released first. Worktrees
 # that are kept, not in use and not built in the last day lose their
 # rebuildable output (target/, node_modules/).
@@ -29,7 +30,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) dry=true ;;
     --idle) idle="$2"; shift ;;
-    -h|--help) sed -n '3,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '3,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) roots+=("$1") ;;
   esac
   shift
@@ -37,6 +38,12 @@ done
 [ ${#roots[@]} -eq 0 ] && roots=("$HOME/Desktop/appwrite" "$HOME/Desktop/personal")
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
+
+# One sweep at a time. shlock takes over a lock whose process is gone.
+if [ "$dry" = false ] && ! shlock -f "$HOME/Library/Caches/worktree-sweep.lock" -p $$; then
+  log 'skip: another sweep is running'
+  exit 0
+fi
 
 cwds=$(lsof -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | sort -u)
 removed=0
@@ -53,6 +60,13 @@ clean() {
     freed=$((freed + size))
     [ "$dry" = true ] || rm -rf "$directory"
   done
+}
+
+# The first ignored key or .env file in a worktree. Git has no copy of these.
+secret() {
+  find "$1" \( -name .git -o -name node_modules -o -name vendor -o -name target -o -name .venv \) -prune -o -type f -size +0 \
+    \( -name '.env*' -o -name '*.pem' -o -name '*.key' -o -name '*.p8' -o -name '*.p12' -o -name '*.priv' -o -name 'id_rsa*' -o -name 'id_ed25519*' -o -name 'id_ecdsa*' -o -name 'ssh_key*' \) -print 2>/dev/null |
+    git -C "$1" check-ignore --stdin 2>/dev/null | head -1
 }
 
 while IFS= read -r repo; do
@@ -98,6 +112,10 @@ while IFS= read -r repo; do
     if [ -z "$reason" ] && ! grep -qx MERGED <<<"$states" &&
        [ "$(git -C "$path" rev-list HEAD --not --remotes 2>/dev/null | wc -l)" -gt 0 ]; then
       reason='unpushed commits'
+    fi
+    if [ -z "$reason" ]; then
+      ignored=$(secret "$path")
+      [ -n "$ignored" ] && reason="ignored secret: ${ignored#"$path"/}"
     fi
 
     if [ -n "$reason" ]; then

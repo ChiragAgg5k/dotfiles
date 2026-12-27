@@ -31,6 +31,12 @@ done
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*"; }
 
+# One sweep at a time. shlock takes over a lock whose process is gone.
+if [ "$dry" = false ] && ! shlock -f "$HOME/Library/Caches/docker-sweep.lock" -p $$; then
+  log 'skip: another sweep is running'
+  exit 0
+fi
+
 # Seconds since an RFC 3339 timestamp; unparseable times count as new.
 age() {
   local time="${1%Z}"
