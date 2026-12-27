@@ -17,7 +17,6 @@ My personal macOS dotfiles — zsh, git, and a handful of app configs, wired up 
 ├── config/                   # everything under ~/.config
 │   ├── wezterm/wezterm.lua   # terminal: theme, keybinds, pane workflow
 │   ├── zed/                  # Zed editor: settings.json + keymap.json
-│   ├── skhd/skhdrc           # hotkey daemon (WezTerm pane focus)
 │   └── iterm2/pane-title.zsh # pane title with branch / PR status
 ├── claude/                   # Claude Code: linked into ~/.claude
 │   ├── CLAUDE.md             # global agent instructions

@@ -40,7 +40,6 @@ LINKS=(
   "config/wezterm/wezterm.lua:.config/wezterm/wezterm.lua"
   "config/zed/settings.json:.config/zed/settings.json"
   "config/zed/keymap.json:.config/zed/keymap.json"
-  "config/skhd/skhdrc:.config/skhd/skhdrc"
   "config/iterm2/pane-title.zsh:.config/iterm2/pane-title.zsh"
   "claude/CLAUDE.md:.claude/CLAUDE.md"
   "claude/settings.json:.claude/settings.json"
