@@ -1,12 +1,21 @@
 {
+  "syncClaudeAiPlugins": false,
   "includeCoAuthoredBy": false,
   "permissions": {
     "allow": [
-      "Bash"
+      "Bash",
+      "mcp__appwrite__appwrite_call_write_tool"
     ],
     "defaultMode": "auto"
   },
   "model": "opus",
+  "skillOverrides": {
+    "architecture-patterns": "user-invocable-only",
+    "council": "user-invocable-only",
+    "find-skills": "user-invocable-only",
+    "humanizer": "user-invocable-only",
+    "code-review": "user-invocable-only"
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -30,11 +39,11 @@
     ],
     "SessionStart": [
       {
-        "matcher": "",
         "hooks": [
           {
             "type": "command",
-            "command": "$HOME/.local/share/superpowerd/rotation/capture-hook"
+            "command": "/bin/sh -c 'rex __internal session-start --agent claude --feature-session-naming=false 2>/dev/null || true'",
+            "timeout": 5
           }
         ]
       },
@@ -75,14 +84,8 @@
     "skills@claudes": true,
     "swift-lsp@claude-plugins-official": true,
     "gopls-lsp@claude-plugins-official": true,
-    "appwrite-hooks@appwrite-claude-marketplace": true,
-    "appwrite-skills@appwrite-claude-marketplace": true,
-    "appwrite-conventions@appwrite-claude-marketplace": true,
-    "appwrite-experts@appwrite-claude-marketplace": true,
-    "utopia-experts@appwrite-claude-marketplace": true,
     "kotlin-lsp@claude-plugins-official": true,
-    "pyright-lsp@claude-plugins-official": true,
-    "warp@claude-code-warp": true
+    "pyright-lsp@claude-plugins-official": true
   },
   "extraKnownMarketplaces": {
     "claudes": {
@@ -102,35 +105,47 @@
         "source": "github",
         "repo": "appwrite/claude-plugin"
       }
-    },
-    "appwrite-claude-marketplace": {
-      "source": {
-        "source": "github",
-        "repo": "abnegate/appwrite-claude-marketplace"
-      }
-    },
-    "claude-code-warp": {
-      "source": {
-        "source": "github",
-        "repo": "warpdotdev/claude-code-warp"
-      }
     }
   },
   "outputStyle": "Concise",
   "feedbackDrafts": "off",
   "alwaysThinkingEnabled": true,
   "effortLevel": "medium",
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5-2": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-sonnet-5-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-haiku-5-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5-1": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-sonnet-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-fable-5": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-4-8": {
+      "autoCompactWindow": "auto"
+    },
+    "claude-opus-4-7": {
+      "autoCompactWindow": "auto"
+    }
+  },
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
-  "voiceEnabled": true,
-  "syncClaudeAiPlugins": false,
-  "skillOverrides": {
-    "architecture-patterns": "user-invocable-only",
-    "council": "user-invocable-only",
-    "find-skills": "user-invocable-only",
-    "humanizer": "user-invocable-only",
-    "code-review": "user-invocable-only"
-  }
+  "voiceEnabled": true
 }
