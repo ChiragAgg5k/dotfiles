@@ -72,7 +72,7 @@ used=$(docker ps -aq | xargs -r docker inspect -f '{{.Image}}' | sort -u)
 while IFS=$'\t' read -r id reference; do
   grep -qxF "$id" <<<"$used" && continue
   [ "$(age "$(docker image inspect -f '{{.Created}}' "$id")")" -lt $(( idle * 86400 )) ] && continue
-  [ "$reference" = '<none>:<none>' ] && reference="$id"
+  case "$reference" in *'<none>'*) reference="$id" ;; esac
   log "remove image $reference"
   removed=$((removed + 1))
   [ "$dry" = true ] || docker rmi "$reference" >/dev/null || log "failed image $reference"
