@@ -1,95 +1,39 @@
-export PATH="/Users/chiragaggarwal/.local/bin:$PATH"
-# --------------------------- Oh-My-ZSH config ---------------------------
+# Oh My Zsh. Extend fpath first so its compinit picks up every completion.
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="robbyrussell"
 zstyle ':omz:update' mode disabled
 DISABLE_UNTRACKED_FILES_DIRTY="true"
 DISABLE_AUTO_TITLE="true"
-plugins=(
-    macos
-    zsh-autosuggestions
-    aliases
+plugins=(macos zsh-autosuggestions aliases)
+fpath=(
+  ~/.zfunc
+  ~/.local/share/zsh/site-functions
+  ~/.docker/completions
+  ~/.grok/completions/zsh
+  $fpath
 )
-# Extend fpath BEFORE oh-my-zsh so its compinit picks these up (avoids a second compinit)
-fpath=(/Users/chiragaggarwal/.docker/completions $fpath)
-fpath=("/Users/chiragaggarwal/.local/share/zsh/site-functions" $fpath)
-source $ZSH/oh-my-zsh.sh
+source "$ZSH/oh-my-zsh.sh"
 
-# --------------------------- Constants ---------------------------
-export SUPERPOWERD_HOME="/Users/chiragaggarwal/.local/share/superpowerd"
-export SUPERPOWERD_WORKSPACE="/Users/chiragaggarwal/Desktop/appwrite"
 export CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1
-# Explicitly opt into allowing non-official Homebrew taps (silences tap-trust hints).
-export HOMEBREW_NO_REQUIRE_TAP_TRUST=1
 
-# --------------------------- Aliases ---------------------------
 # Agents (Claude Code sets CLAUDECODE) need plain ls/cat output for scripting.
 if [[ -z $CLAUDECODE ]]; then
   alias la="eza -la --no-user --header --icons -1 -l"
   alias ls="eza --no-user --header --icons -1 -l"
-  alias cat='bat'
+  alias cat="bat"
 fi
+
+# The commands typed most often, per ~/.zsh_history.
+alias c="claude --dangerously-skip-permissions"
+alias cr="claude --dangerously-skip-permissions --resume"
+alias cx="codex --yolo"
+alias gpl="git pull"
+alias gcm="git checkout main"
+alias uni="cd ~/Desktop/university"
+alias cler="clear"
+
 alias pnpx="pnpm dlx"
-
-# --------------------------- Tool-specific Interactive Configs ---------------------------
-# bun completions
-[ -s "$BUN_INSTALL/_bun" ] && source "$BUN_INSTALL/_bun"
-
-# nvm — lazy load. The eager source costs ~900ms; stubs source it on first use.
-# NVM_DIR is exported in .zshenv (needed by all shells).
-# Put nvm's default node bin on PATH so npm globals (codex, claude, etc.) work without sourcing nvm.
-# `command` prefixes bypass user aliases (ls→eza, cat→bat).
-_nvm_resolve_default() {
-  [ -f "$NVM_DIR/alias/default" ] || return
-  local a=$(command cat "$NVM_DIR/alias/default")
-  while [ -f "$NVM_DIR/alias/$a" ]; do a=$(command cat "$NVM_DIR/alias/$a"); done
-  local bin
-  if [[ "$a" == v* ]] && [ -d "$NVM_DIR/versions/node/$a/bin" ]; then
-    bin="$NVM_DIR/versions/node/$a/bin"
-  else
-    bin=$(command ls -d "$NVM_DIR"/versions/node/v"${a#v}"*/bin 2>/dev/null | command sort -V | command tail -1)
-  fi
-  [ -d "$bin" ] && export PATH="$bin:$PATH"
-}
-_nvm_resolve_default
-unset -f _nvm_resolve_default
-
-_nvm_lazy_load() {
-  unset -f nvm node npm npx 2>/dev/null
-  [ -s "/opt/homebrew/opt/nvm/nvm.sh" ] && \. "/opt/homebrew/opt/nvm/nvm.sh"
-  [ -s "/opt/homebrew/opt/nvm/etc/bash_completion.d/nvm" ] && \. "/opt/homebrew/opt/nvm/etc/bash_completion.d/nvm"
-}
-nvm()  { _nvm_lazy_load; nvm "$@"; }
-node() { _nvm_lazy_load; node "$@"; }
-npm()  { _nvm_lazy_load; npm "$@"; }
-npx()  { _nvm_lazy_load; npx "$@"; }
-
-# .local/bin is on PATH via .zshenv + the export at the top of this file.
-export PATH="$HOME/.spin/bin:$PATH"
-
-export PATH="/Users/chiragaggarwal/.antigravity/antigravity/bin:$PATH"
-
-# superpowerd
-[[ -f ~/.config/iterm2/pane-title.zsh ]] && source ~/.config/iterm2/pane-title.zsh
-alias sp-rotate="/Users/chiragaggarwal/.local/share/superpowerd/rotation/rotate"
-alias sp-monitor="/Users/chiragaggarwal/.local/share/superpowerd/rotation/monitor"
-alias sp-update="/Users/chiragaggarwal/.local/share/superpowerd/rotation/update"
-alias sp-dashboard="npx --yes tsx /Users/chiragaggarwal/.local/share/superpowerd/dashboard/server.ts"
-alias sp-agent="/Users/chiragaggarwal/.local/share/superpowerd/sp-agent"
-alias sp-reset="/Users/chiragaggarwal/.local/share/superpowerd/sp-reset"
-
-# Secrets — sourced from a non-committed file so they don't sit in .zshrc
-[ -f "$HOME/.zshrc.secrets" ] && source "$HOME/.zshrc.secrets"
-
-# Warn if GITHUB_TOKEN is set — it overrides gh's keyring auth and is usually unintended.
-# Why: gh prefers $GITHUB_TOKEN over the keyring, so a stale env var silently breaks `gh`.
-if [ -n "$GITHUB_TOKEN" ]; then
-  print -P "%F{yellow}⚠ GITHUB_TOKEN is set — this overrides gh's keyring auth. Run \`unset GITHUB_TOKEN\` if unintended.%f"
-fi
-
-# pnpm: PNPM_HOME + PATH are set in .zshenv (needed by all shells).
-
-# Bootstrap go-task without installing globally (added for orchestrator repo)
+# go-task without a global install
 alias task="go run github.com/go-task/task/v3/cmd/task@latest"
 
 tilt() {
@@ -101,31 +45,41 @@ tilt() {
   fi
 }
 
-# Go binaries installed by `go install` (GOPATH defaults to ~/go; avoids forking `go env`)
-export PATH="$PATH:${GOPATH:-$HOME/go}/bin"
+[ -s "$BUN_INSTALL/_bun" ] && source "$BUN_INSTALL/_bun"
 
-# gcloud SDK bin (Homebrew cask); holds gke-gcloud-auth-plugin for kubectl.
-export PATH="$PATH:/opt/homebrew/share/google-cloud-sdk/bin"
+# NVM_DIR is exported in .zshenv.
+[ -s "$NVM_DIR/nvm.sh" ] && source "$NVM_DIR/nvm.sh"
+[ -s "$NVM_DIR/bash_completion" ] && source "$NVM_DIR/bash_completion"
 
-# Keep PATH usable for tools that scan every entry, such as `kubectl plugin list`.
-path_cleanup_existing() {
-  local cleaned=()
-  local entry
-  for entry in ${(s/:/)PATH}; do
-    [ -n "$entry" ] && [ -d "$entry" ] || continue
-    if (( ${cleaned[(Ie)$entry]} == 0 )); then
-      cleaned+=("$entry")
-    fi
-  done
-  export PATH="${(j/:/)cleaned}"
-}
-path_cleanup_existing
-unset -f path_cleanup_existing
+# First match wins: installers' own bin directories, then the system, then Go and gcloud
+# (gcloud's holds gke-gcloud-auth-plugin for kubectl). `path` is zsh's array view of PATH.
+path=(
+  ~/.opencode/bin
+  ~/.grok/bin
+  ~/.strix/bin
+  ~/.local/bin
+  ~/.spin/bin
+  $path
+  "${GOPATH:-$HOME/go}/bin"
+  /opt/homebrew/share/google-cloud-sdk/bin
+)
+# Drop duplicates and missing directories: `kubectl plugin list` scans every entry.
+typeset -U path
+path=($^path(N-/))
 
+[[ -f ~/.config/zsh/pane-title.zsh ]] && source ~/.config/zsh/pane-title.zsh
+
+# Never committed: API keys in .zshrc.secrets, machine or work specific aliases in .zshrc.local.
+[ -f ~/.zshrc.secrets ] && source ~/.zshrc.secrets
+[ -f ~/.zshrc.local ] && source ~/.zshrc.local
+
+# gh prefers $GITHUB_TOKEN over its keyring, so a stale value silently breaks it.
+if [ -n "$GITHUB_TOKEN" ]; then
+  print -P "%F{yellow}⚠ GITHUB_TOKEN is set — this overrides gh's keyring auth. Run \`unset GITHUB_TOKEN\` if unintended.%f"
+fi
 
 # Docker Hub account switcher (https://github.com/ChiragAgg5k/docker-use)
-eval "$(command docker-use init zsh)"
+(( $+commands[docker-use] )) && eval "$(command docker-use init zsh)"
 
-# zsh-syntax-highlighting MUST be sourced last, after all ZLE/widget setup
-# (oh-my-zsh plugins, completions, docker-use init). Keep this at the very end.
+# Must stay last, after everything that sets up ZLE widgets.
 source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

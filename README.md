@@ -6,30 +6,41 @@ My personal macOS dotfiles — zsh, git, and a handful of app configs, wired up 
 
 ```
 .
-├── Brewfile                  # Homebrew taps, formulae, casks & editor extensions
-├── install.sh                # symlinks everything into place (+ optional brew bundle)
-├── shell/
-│   ├── .zshrc                # Oh My Zsh, aliases, lazy nvm, PATH hygiene
-│   ├── .zshenv               # env vars + PATH (loaded by every shell)
-│   └── .zprofile             # login-shell setup (Homebrew, OrbStack)
-├── git/
-│   └── .gitconfig            # user, SSH commit signing, gh credential helper
-├── config/                   # everything under ~/.config
-│   ├── wezterm/wezterm.lua   # terminal: theme, keybinds, pane workflow
-│   ├── zed/                  # Zed editor: settings.json + keymap.json
-│   └── iterm2/pane-title.zsh # pane title with branch / PR status
-├── claude/                   # Claude Code: linked into ~/.claude
-│   ├── CLAUDE.md             # global agent instructions
-│   ├── settings.json         # hooks, plugins, marketplaces
-│   ├── hooks/                # PreToolUse guards (commit format, CI polling, merges, heavy runs, repo layout)
-│   └── skills/               # slash-command skills (linked one by one)
-└── bin/
-    └── pr-status             # PR/CI/review status for agents (~/.local/bin)
+├── install.sh                # links everything into place, schedules the sweeps, runs brew bundle
+├── Brewfile                  # taps, formulae, apps, editor extensions, language tools
+├── shell/                    # .zshrc, .zshenv (every shell), .zprofile (login shells)
+├── git/                      # .gitconfig (SSH signing, gh credentials), .gitignore_global
+├── config/
+│   ├── rex/init.lua          # terminal keybinds
+│   ├── tmux/tmux.conf
+│   ├── zsh/pane-title.zsh    # pane title with branch and PR, bell after long commands
+│   ├── zed/                  # settings.json (copied, not linked) and keymap.json
+│   └── launchd/              # daily sweep schedules
+├── agents/AGENTS.md          # rules shared by Claude Code, Codex, Gemini and OpenCode
+├── claude/                   # linked into ~/.claude
+│   ├── CLAUDE.md             # imports AGENTS.md, adds what only applies to Claude Code
+│   ├── settings.json
+│   ├── hooks/                # guards: commit format, CI polling, merges, heavy runs, repo layout
+│   └── skills/
+└── bin/                      # linked into ~/.local/bin
+    ├── pr-status             # PR checks, review and merge state in one report
+    ├── agents-move           # continue a local Claude session on the agent box
+    ├── worktree-sweep        # daily: remove finished git worktrees
+    └── docker-sweep          # daily: remove unused Docker objects
 ```
 
-Skills are linked individually, so `~/.claude/skills` can also hold third-party and app-synced skills this repo doesn't track. `settings.local.json`, memory and session data stay local.
+Hooks and skills are linked one by one, so `~/.claude` can also hold third-party ones this repo doesn't track. `settings.local.json`, memory and session data stay local. The [PR skill](https://www.aihero.dev/skills-pr) is third-party; see its [credits](claude/skills/pr/CREDITS.md).
 
-The installer shares the [AI Hero PR skill](https://www.aihero.dev/skills-pr) across Claude Code, Codex and Gemini. It includes the [upstream files](https://github.com/mattpocock/skills/tree/8497ce434abe59d36dc159ef47d46b4f84912c4f/skills/engineering/pr) and license. New Codex and Gemini profiles receive [PR and rollout instructions](agents/AGENTS.md). Existing custom instructions are preserved, and the installer reports where to include the rules.
+## Everyday use
+
+| Command | What it does |
+|---|---|
+| `./install.sh --check` | List anything that is no longer linked or scheduled |
+| `./install.sh --link` | Fix it; replaced files go to `~/.dotfiles-backup/<timestamp>/` |
+| `c`, `cr`, `cx` | Claude Code, resume a Claude Code session, Codex |
+| `gpl`, `gcm` | `git pull`, `git checkout main` |
+
+Installers that append to `~/.zshrc` now edit this repo, so `git diff` shows what they added.
 
 ## Installation
 
@@ -46,9 +57,9 @@ The installer shares the [AI Hero PR skill](https://www.aihero.dev/skills-pr) ac
    cd ~/Desktop/personal/dotfiles
    ```
 
-3. **Run the installer.** It symlinks every tracked file into place (backing up
-   anything it would overwrite to `~/.dotfiles-backup/<timestamp>/`), then offers
-   to install the Brewfile packages:
+3. **Run the installer.** It links every tracked file into place (backing up
+   anything it would overwrite), schedules the daily sweeps, then offers to install
+   the Brewfile packages:
 
    ```bash
    ./install.sh
@@ -60,7 +71,7 @@ The installer shares the [AI Hero PR skill](https://www.aihero.dev/skills-pr) ac
    ./install.sh --dry-run
    ```
 
-   Other flags: `--link` (symlink only), `--brew` (Brewfile only).
+   Other flags: `--link` (skip Homebrew), `--brew` (Brewfile only), `--check` (report drift).
 
 4. **Install Homebrew** (if you skipped it above and don't have it yet):
 
@@ -88,16 +99,12 @@ The shell config expects a few things the installer doesn't manage:
 
   `zsh-syntax-highlighting` and `eza`/`bat` come from the Brewfile.
 
-- **Secrets** live in `~/.zshrc.secrets` (sourced by `.zshrc`, never committed).
-  Create it and add per-machine API keys / tokens:
+- **Untracked shell files:** API keys go in `~/.zshrc.secrets`, and machine or work
+  specific aliases in `~/.zshrc.local`. `.zshrc` sources both when they exist.
 
-  ```bash
-  touch ~/.zshrc.secrets
-  ```
-
-- **PostHog MCP in Zed** (optional): the committed `config/zed/settings.json`
-  ships a placeholder — replace `POSTHOG_AUTH_HEADER` with your own personal API
-  key if you use that MCP server.
+- **PostHog MCP in Zed** (optional): set `POSTHOG_AUTH_HEADER` in
+  `~/.config/zed/settings.json`. That file is copied rather than linked so the key
+  never reaches this repo.
 
 Then restart your shell: `exec zsh`.
 
@@ -108,8 +115,4 @@ Then restart your shell: `exec zsh`.
 - Symlinks point at wherever the repo is cloned, so after moving the clone re-run
   `./install.sh --link` to repoint them.
 - Repos are laid out as `~/Desktop/appwrite/<org>/<repo>` for work and
-  `~/Desktop/personal/<name>` for personal projects. superpowerd lives in
-  `~/.local/share/superpowerd`, because macOS blocks launchd agents from reading
-  `~/Desktop`; `.zshrc` sets `SUPERPOWERD_HOME`/`SUPERPOWERD_WORKSPACE` to match.
-- Some `.zshrc` entries reference personal tooling (`superpowerd`, `docker-use`);
-  they're guarded so a missing tool won't break shell startup.
+  `~/Desktop/personal/<name>` for personal projects.

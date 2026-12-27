@@ -71,6 +71,11 @@
     "dark": "Ayu Dark"
   },
   "context_servers": {
+    "appwrite-mcp": {
+      "enabled": true,
+      "remote": false,
+      "settings": {}
+    },
     "posthog": {
       "enabled": true,
       "command": "/Users/chiragaggarwal/.nvm/versions/node/v22.16.0/bin/npx",
@@ -88,34 +93,31 @@
     "playwright": {
       "enabled": true,
       "command": "/Users/chiragaggarwal/.nvm/versions/node/v22.16.0/bin/playwright-mcp",
-      "args": ["--headless"],
-      "env": {}
-    },
-    "appwrite-docs": {
-      "enabled": true,
-      "command": "/Users/chiragaggarwal/.nvm/versions/node/v22.16.0/bin/npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://mcp-for-docs.appwrite.io"
-      ],
+      "args": [],
       "env": {}
     }
+  },
+  "file_types": {
+    "Helm": [
+      "**/templates/**/*.yaml",
+      "**/templates/**/*.yml",
+      "**/templates/**/*.tpl",
+      "**/*.gotmpl"
+    ]
   },
   "lsp": {
     "intelephense": {
       "settings": {
         "stubs": [
-          "apache", "bcmath", "bz2", "calendar", "com_dotnet", "Core", "ctype", "curl",
-          "date", "dba", "dom", "enchant", "exif", "FFI", "fileinfo", "filter", "fpm",
-          "ftp", "gd", "gettext", "gmp", "hash", "iconv", "imap", "intl", "json", "ldap",
-          "libxml", "mbstring", "mcrypt", "mysqli", "oci8", "odbc", "openssl", "pcntl",
-          "pcre", "PDO", "pdo_ibm", "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "pgsql",
-          "Phar", "posix", "pspell", "readline", "Reflection", "session", "shmop",
-          "SimpleXML", "snmp", "soap", "sockets", "sodium", "SPL", "sqlite3", "standard",
-          "superglobals", "sysvmsg", "sysvsem", "sysvshm", "tidy", "tokenizer", "xml",
-          "xmlreader", "xmlrpc", "xmlwriter", "xsl", "Zend OPcache", "zip", "zlib",
-          "redis"
+          "apache", "bcmath", "bz2", "calendar", "com_dotnet", "Core", "ctype", "curl", "date",
+          "dba", "dom", "enchant", "exif", "FFI", "fileinfo", "filter", "fpm", "ftp", "gd",
+          "gettext", "gmp", "hash", "iconv", "imap", "intl", "json", "ldap", "libxml", "mbstring",
+          "mcrypt", "mysqli", "oci8", "odbc", "openssl", "pcntl", "pcre", "PDO", "pdo_ibm",
+          "pdo_mysql", "pdo_pgsql", "pdo_sqlite", "pgsql", "Phar", "posix", "pspell", "readline",
+          "Reflection", "session", "shmop", "SimpleXML", "snmp", "soap", "sockets", "sodium",
+          "SPL", "sqlite3", "standard", "superglobals", "sysvmsg", "sysvsem", "sysvshm", "tidy",
+          "tokenizer", "xml", "xmlreader", "xmlrpc", "xmlwriter", "xsl", "Zend OPcache", "zip",
+          "zlib", "redis"
         ]
       }
     }
@@ -123,8 +125,7 @@
   "languages": {
     "PHP": {
       "language_servers": [
-        "!phpactor",
-        "..."
+        "phpactor"
       ]
     },
     "JSON": {

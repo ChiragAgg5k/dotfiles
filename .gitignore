@@ -2,3 +2,4 @@
 *.secrets
 .zshrc.secrets
 .dotfiles-backup/
+__pycache__/
