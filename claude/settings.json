@@ -70,8 +70,7 @@
   },
   "enabledPlugins": {
     "codex@openai-codex": true,
-    "frontend-design@claude-plugins-official": true,
-    "greptile@claude-plugins-official": true,
+    "frontend-design@claude-plugins-official": false,
     "rust-analyzer-lsp@claude-plugins-official": true,
     "skills@claudes": true,
     "swift-lsp@claude-plugins-official": true,
@@ -125,5 +124,13 @@
   "skipDangerousModePermissionPrompt": true,
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
-  "voiceEnabled": true
+  "voiceEnabled": true,
+  "syncClaudeAiPlugins": false,
+  "skillOverrides": {
+    "architecture-patterns": "user-invocable-only",
+    "council": "user-invocable-only",
+    "find-skills": "user-invocable-only",
+    "humanizer": "user-invocable-only",
+    "code-review": "user-invocable-only"
+  }
 }
