@@ -519,16 +519,14 @@ def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs:
         mine = [r for r in all_reviews if r['author']['login'] == login]
         opinion = next((r for r in reviews if r['author']['login'] == login), None)
         latest = mine[-1] if mine else None
-        check_name = 'hansi' if login in PRIMARY_BOTS else login.split('-')[0]
-        check = next((c for c in checks if c.name.lower() == check_name), None)
+        check_names = ('hansi', 'appwrite') if login in PRIMARY_BOTS else (login.split('-')[0],)
+        check = next((c for c in checks if c.name.lower() in check_names), None)
         summary = next(
             (c for c in reversed(pull['comments']['nodes']) if c['author'] and c['author']['login'] == login and 'Tier' in c['body']),
             None,
         )
-        tier = None
-        if summary:
-            match = re.search(r'Tier\s+([SABCD])\b[^\n]*', summary['body'])
-            tier = match.group(0).strip(' #') if match else None
+        match = next(filter(None, (re.search(r'Tier\s+[SABCD]\b[^\n]*', text) for text in (check.title if check else '', summary['body'] if summary else ''))), None)
+        tier = match.group(0).strip(' #') if match else None
         if not (mine or check or summary):
             continue
         state = (opinion or latest or {}).get('state')
