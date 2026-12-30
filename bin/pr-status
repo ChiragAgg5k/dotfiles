@@ -432,6 +432,15 @@ def external_on_pulls(owner: str, name: str, number: int) -> set[str]:
     return EXTERNAL_CACHE[(owner, name)]
 
 
+def unapproved(runs: list[dict]) -> list[str]:
+    """Workflows on this head that a maintainer must approve before they run, as on a fork's pull request."""
+    latest: dict[str, dict] = {}
+    for run in runs:
+        if run['event'] in PULL_REQUEST_EVENTS and run['id'] > latest.get(run['path'], {'id': 0})['id']:
+            latest[run['path']] = run
+    return sorted(run['name'] for run in latest.values() if run.get('conclusion') == 'action_required')
+
+
 def unstarted(owner: str, name: str, number: int, head: str, base: str, runs: list[dict], checks: list) -> list[str] | None:
     """Workflows and outside checks that will run on this head but haven't shown up yet; None if GitHub can't tell us."""
     try:
@@ -570,6 +579,7 @@ def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs:
         'repo': f'{owner}/{name}', 'number': number, 'title': pull['title'], 'url': pull['url'],
         'state': pull['state'], 'draft': pull['isDraft'], 'head': head_oid, 'headPushed': pushed,
         'lastActivity': max(activity), 'activeRuns': sorted({run['name'] for run in runs if run.get('status') != 'completed'}),
+        'unapproved': unapproved(runs),
         'branch': pull['headRefName'], 'base': pull['baseRefName'], 'behind': behind,
         'mergeable': pull['mergeable'], 'mergeState': pull['mergeStateStatus'], 'reviewDecision': pull['reviewDecision'],
         'checks': checks, 'unstarted': missing, 'expected': len(base_nodes), 'bots': bots, 'threads': threads,
@@ -585,6 +595,43 @@ def collect(owner: str, name: str, number: int, ignore: re.Pattern | None, logs:
             for r in reviews
         ),
     }
+
+
+def pending_checks(report: dict) -> list[Check]:
+    return [c for c in report['checks'] if c.state == 'pending' and c.label != 'stale-external']
+
+
+def primary_bot(report: dict) -> tuple[str, dict | None]:
+    logins = [login for login in PRIMARY_BOTS if login in report['bots']]
+    reviewer = max(logins, key=lambda login: report['bots'][login]['submittedAt'] or '', default=PRIMARY_BOTS[0])
+    return reviewer, report['bots'].get(reviewer)
+
+
+def unfinished(report: dict) -> list[str]:
+    """What is still running or about to start on this head."""
+    reasons: list[str] = []
+    reviewer, primary = primary_bot(report)
+    pushed = parse_time(report['headPushed'])
+    pending = pending_checks(report)
+    registered = len(report['checks'])
+    fresh = pushed and (now() - pushed).total_seconds() < 600
+    if pending:
+        reasons.append(f'{len(pending)} pending: ' + ', '.join(c.name for c in pending[:5]))
+    # The cap covers a workflow that matches but never starts.
+    if fresh and report['unstarted']:
+        reasons.append(f"not started yet: {', '.join(report['unstarted'][:5])} (pushed {age(report['headPushed'])} ago)")
+    elif fresh and report['unstarted'] is None and report['expected'] and registered < report['expected'] * 0.8:
+        reasons.append(f"only {registered}/{report['expected']} checks registered (pushed {age(report['headPushed'])} ago)")
+    if primary and primary['running']:
+        reasons.append(f'{reviewer} review of head pending' if not primary['onHead'] else f'{reviewer} review running')
+    if report['mergeable'] == 'UNKNOWN' or report['mergeState'] == 'UNKNOWN':
+        reasons.append('mergeability still computing')
+    if report['activeRuns']:
+        reasons.append('workflows not finished: ' + ', '.join(report['activeRuns'][:5]))
+    activity = parse_time(report['lastActivity'])
+    if activity and (now() - activity).total_seconds() < SETTLE_SECONDS:
+        reasons.append(f"settling (last check activity {age(report['lastActivity'])} ago)")
+    return reasons
 
 
 def verdict(report: dict) -> tuple[int, list[str]]:
@@ -611,11 +658,9 @@ def verdict(report: dict) -> tuple[int, list[str]]:
         reasons.append('required but red on base: ' + ', '.join(c.name for c in red_required[:6]))
     if report['draft']:
         reasons.append('draft')
-    hansi = [login for login in PRIMARY_BOTS if login in report['bots']]
-    reviewer = max(hansi, key=lambda login: report['bots'][login]['submittedAt'] or '', default=PRIMARY_BOTS[0])
-    primary = report['bots'].get(reviewer)
+    reviewer, primary = primary_bot(report)
     pushed = parse_time(report['headPushed'])
-    pending = [c for c in checks if c.state == 'pending' and c.label != 'stale-external']
+    pending = pending_checks(report)
     if primary and not primary['onHead'] and not primary['running'] and primary['check'] not in ('pass', 'skipped', 'fail') and (pending or (pushed and (now() - pushed).total_seconds() < 1800)):
         primary['running'] = True  # a push since the last review: expect a re-review before judging
     reviewing = bool(primary and primary['running'])
@@ -632,28 +677,13 @@ def verdict(report: dict) -> tuple[int, list[str]]:
             reasons.append(f"{reviewer}: {primary['state'] or 'no review'}" + (f" ({primary['tier']})" if primary['tier'] else ''))
     if threads:
         reasons.append(f"{len(threads)} unresolved thread(s)")
+    if report['unapproved']:
+        reasons.append('workflows need approval to run: ' + ', '.join(report['unapproved'][:5]))
     if report['mergeState'] == 'BLOCKED' and report['reviewDecision'] == 'REVIEW_REQUIRED' and not reviewing:
         reasons.append(REVIEW_REQUIRED)
     if reasons:
         return BLOCKED, reasons
-    registered = len(checks)
-    fresh = pushed and (now() - pushed).total_seconds() < 600
-    if pending:
-        reasons.append(f'{len(pending)} pending: ' + ', '.join(c.name for c in pending[:5]))
-    # The cap covers a workflow that matches but never starts, such as one waiting for approval to run on a fork.
-    if fresh and report['unstarted']:
-        reasons.append(f"not started yet: {', '.join(report['unstarted'][:5])} (pushed {age(report['headPushed'])} ago)")
-    elif fresh and report['unstarted'] is None and report['expected'] and registered < report['expected'] * 0.8:
-        reasons.append(f"only {registered}/{report['expected']} checks registered (pushed {age(report['headPushed'])} ago)")
-    if primary and primary['running']:
-        reasons.append(f'{reviewer} review of head pending' if not primary['onHead'] else f'{reviewer} review running')
-    if report['mergeable'] == 'UNKNOWN' or report['mergeState'] == 'UNKNOWN':
-        reasons.append('mergeability still computing')
-    if report['activeRuns']:
-        reasons.append('workflows not finished: ' + ', '.join(report['activeRuns'][:5]))
-    activity = parse_time(report['lastActivity'])
-    if activity and (now() - activity).total_seconds() < SETTLE_SECONDS:
-        reasons.append(f"settling (last check activity {age(report['lastActivity'])} ago)")
+    reasons = unfinished(report)
     if reasons:
         return WAITING, reasons
     if report['mergeState'] == 'BEHIND':
@@ -766,6 +796,8 @@ def keep_waiting(report: dict, code: int, reasons: list[str]) -> bool:
         return True
     if code != BLOCKED or reasons != [REVIEW_REQUIRED]:
         return False
+    if unfinished(report):
+        return True
     # Only a review is missing and one may still arrive: the bot hasn't given its verdict on head and this is recent.
     settled = any(bot['onHead'] or bot['check'] in ('pass', 'skipped') for login, bot in report['bots'].items() if login in PRIMARY_BOTS)
     return not settled and (now() - parse_time(report['lastActivity'])).total_seconds() < REVIEW_GRACE_SECONDS
@@ -827,7 +859,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('prs', nargs='+', help='URL, owner/repo#N, or N')
     parser.add_argument('-R', '--repo', help='owner/repo for bare numbers')
-    parser.add_argument('--wait', action='store_true', help='poll until red, green, blocked, a new review thread, or head moves')
+    parser.add_argument('--wait', action='store_true', help='poll until red, green, blocked, a new review thread, or head moves; a missing review alone does not end it while checks run')
     parser.add_argument('--interval', type=int, default=45, help='seconds between polls (default 45)')
     parser.add_argument('--timeout', type=int, default=90, help='minutes before --wait gives up (default 90)')
     parser.add_argument('--ignore', type=re.compile, help='regex of check names whose failures are known/expected')
