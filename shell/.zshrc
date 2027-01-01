@@ -81,5 +81,7 @@ fi
 # Docker Hub account switcher (https://github.com/ChiragAgg5k/docker-use)
 (( $+commands[docker-use] )) && eval "$(command docker-use init zsh)"
 
+[[ $OSTYPE == darwin* ]] && /usr/bin/ssh-add -q --apple-load-keychain 2>/dev/null
+
 # Must stay last, after everything that sets up ZLE widgets.
 source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
