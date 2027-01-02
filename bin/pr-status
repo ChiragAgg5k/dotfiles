@@ -59,6 +59,7 @@ CODE_SCANNING_APP = 'github-advanced-security'
 PUSH_GRACE_SECONDS = 120
 MAX_POLL_ERRORS = 5
 REVIEW_REQUIRED = 'review required'
+DRAFT = 'draft'
 TOP_TIER = re.compile(r'Tier S\b')
 LOG_LINES = 30
 MAX_LOGS = 3
@@ -657,7 +658,7 @@ def verdict(report: dict) -> tuple[int, list[str]]:
     if red_required:
         reasons.append('required but red on base: ' + ', '.join(c.name for c in red_required[:6]))
     if report['draft']:
-        reasons.append('draft')
+        reasons.append(DRAFT)
     reviewer, primary = primary_bot(report)
     pushed = parse_time(report['headPushed'])
     pending = pending_checks(report)
@@ -794,10 +795,12 @@ def emit(results, as_json: bool, brief: bool = False) -> None:
 def keep_waiting(report: dict, code: int, reasons: list[str]) -> bool:
     if code in (WAITING, ERROR):
         return True
-    if code != BLOCKED or reasons != [REVIEW_REQUIRED]:
+    if code != BLOCKED or not set(reasons) <= {DRAFT, REVIEW_REQUIRED}:
         return False
     if unfinished(report):
         return True
+    if report['draft']:
+        return False
     # Only a review is missing and one may still arrive: the bot hasn't given its verdict on head and this is recent.
     settled = any(bot['onHead'] or bot['check'] in ('pass', 'skipped') for login, bot in report['bots'].items() if login in PRIMARY_BOTS)
     return not settled and (now() - parse_time(report['lastActivity'])).total_seconds() < REVIEW_GRACE_SECONDS
@@ -859,7 +862,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('prs', nargs='+', help='URL, owner/repo#N, or N')
     parser.add_argument('-R', '--repo', help='owner/repo for bare numbers')
-    parser.add_argument('--wait', action='store_true', help='poll until red, green, blocked, a new review thread, or head moves; a missing review alone does not end it while checks run')
+    parser.add_argument('--wait', action='store_true', help='poll until red, green, blocked, a new review thread, or head moves; a draft or a missing review does not end it while checks run')
     parser.add_argument('--interval', type=int, default=45, help='seconds between polls (default 45)')
     parser.add_argument('--timeout', type=int, default=90, help='minutes before --wait gives up (default 90)')
     parser.add_argument('--ignore', type=re.compile, help='regex of check names whose failures are known/expected')
